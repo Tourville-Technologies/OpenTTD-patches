@@ -105,6 +105,8 @@ extern const SlopeIndexArray<uint8_t> _slope_to_sprite_offset = {
 
 static const uint TILE_UPDATE_FREQUENCY_LOG = 8;  ///< The logarithm of how many ticks it takes between tile updates (log base 2).
 static const uint TILE_UPDATE_FREQUENCY = 1 << TILE_UPDATE_FREQUENCY_LOG;  ///< How many ticks it takes between tile updates (has to be a power of 2).
+static const uint AUX_TILE_UPDATE_FREQUENCY_LOG = 12; ///< The logarithm of how many ticks it takes between auxiliary (flooding) tile loop updates of each tile (log base 2).
+static_assert(AUX_TILE_UPDATE_FREQUENCY_LOG <= 2 * MIN_MAP_SIZE_BITS, "The smallest map must still scan at least one tile per tick");
 
 /**
  * Description of the snow line throughout the year.
@@ -806,12 +808,14 @@ void RunTileLoop(bool apply_day_length)
 void RunAuxiliaryTileLoop()
 {
 	/* At day lengths <= 4, flooding is handled by main tile loop */
-	if (DayLengthFactor() <= 4 || (_scaled_tick_counter % 4) != 0) return;
+	if (DayLengthFactor() <= 4) return;
 
 	PerformanceAccumulator framerate(PerformanceElement::GameLoopLandscape);
 
 	const uint32_t feedback = GetTileLoopFeedback();
-	uint count = 1 << (Map::LogX() + Map::LogY() - 8);
+	/* Scan an equal slice of the map every tick, rather than a larger batch every few ticks,
+	 * so that the cost is spread evenly instead of causing periodic slow ticks. */
+	uint count = 1 << (Map::LogX() + Map::LogY() - AUX_TILE_UPDATE_FREQUENCY_LOG);
 	TileIndex tile = _aux_tileloop_tile;
 
 	while (count--) {
