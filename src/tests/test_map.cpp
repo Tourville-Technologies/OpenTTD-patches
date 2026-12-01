@@ -11,11 +11,16 @@
 
 #include "../3rdparty/catch2/catch.hpp"
 
+#include "../core/backup_type.hpp"
+#include "../date_func.h"
+#include "../landscape.h"
 #include "../map_func.h"
 #include "../road_map.h"
 #include "../station_map.h"
 #include "../bridge_map.h"
 #include "../tunnel_map.h"
+
+#include <bitset>
 
 
 TEST_CASE("MayHaveRoad - Station")
@@ -62,6 +67,34 @@ TEST_CASE("MayHaveRoad - Tunnel/bridge")
 
 	MakeAqueductBridgeRamp(TileIndex{4}, OWNER_NONE, DiagDirection::NE);
 	CHECK(MayHaveRoad(TileIndex{4}) == false);
+
+	DeallocateMap();
+}
+
+extern TileIndex _aux_tileloop_tile;
+
+TEST_CASE("Auxiliary flood scans advance every tick on the smallest map", "[map]")
+{
+	AllocateMap(MIN_MAP_SIZE, MIN_MAP_SIZE);
+	AutoRestoreBackup cursor(_aux_tileloop_tile, TileIndex{1});
+	AutoRestoreBackup scaled_tick(_scaled_tick_counter, ScaledTickCounter{1});
+	AutoRestoreBackup day_length(DateDetail::_effective_day_length, uint8_t{4});
+
+	RunAuxiliaryTileLoop();
+	CHECK(_aux_tileloop_tile == TileIndex{1});
+
+	DateDetail::_effective_day_length = 5;
+	std::bitset<MIN_MAP_SIZE * MIN_MAP_SIZE> visited;
+	for (uint i = 1; i < visited.size(); ++i) {
+		const auto tile = _aux_tileloop_tile.base();
+		REQUIRE(tile > 0);
+		REQUIRE(tile < visited.size());
+		REQUIRE_FALSE(visited.test(tile));
+		visited.set(tile);
+		RunAuxiliaryTileLoop();
+		++_scaled_tick_counter;
+	}
+	CHECK(_aux_tileloop_tile == TileIndex{1});
 
 	DeallocateMap();
 }

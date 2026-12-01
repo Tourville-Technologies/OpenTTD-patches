@@ -2,6 +2,10 @@
 
 * * *
 
+### more-companies 1.0.10
+* Spread auxiliary flooding scans evenly across game ticks on maps with day length factors above 4 to reduce periodic lag on large maps.
+* Require More Companies 1.0.10 on both the client and server so they use the same flooding simulation.
+
 ### more-companies 1.0.9
 * Suppress the low-population countdown after an administrative unpause while at least one company player remains active. Restore automatic pausing with `discord_soft_pause`.
 * Report the vote lock, automatic countdown, override, and game pause locks through `discord_pause_status`.
