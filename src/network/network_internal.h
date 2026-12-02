@@ -61,7 +61,6 @@ extern NetworkAddressList _broadcast_list;
 
 extern uint32_t _sync_seed_1;
 extern uint64_t _sync_state_checksum;
-extern uint32_t _sync_frame;
 extern EconTime::Date _last_sync_date;
 extern EconTime::DateFract _last_sync_date_fract;
 extern uint8_t _last_sync_tick_skip_counter;

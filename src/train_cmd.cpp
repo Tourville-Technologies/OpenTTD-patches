@@ -7006,10 +7006,10 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		consist->SetLastSpeed();
 	}
 
-	for (Train *u = consist; u != nullptr; u = u->Next()) {
-		if (!(u->IsDrawn())) continue;
-
-		u->UpdateViewport(false, false);
+	if (!IsHeadless()) {
+		for (Train *u = consist; u != nullptr; u = u->Next()) {
+			if (u->IsDrawn()) u->UpdateViewport(false, false);
+		}
 	}
 
 	if (consist->progress == 0) consist->progress = j; // Save unused spd for next time, if TrainController didn't set progress

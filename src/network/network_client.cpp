@@ -312,49 +312,49 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 	_network_sync_record_counts.push_back((uint)(_network_sync_records.size() - total_sync_records));
 	_record_sync_records = false;
 
-	/* Check if we are in sync! */
-	if (_sync_frame != 0) {
-		if (_sync_frame == _frame_counter) {
-			if (_sync_seed_1 != _random.state[0] || (_sync_state_checksum != _state_checksum.state && !HasChickenBit(DCBF_MP_NO_STATE_CSUM_CHECK))) {
-				DesyncExtraInfo info;
-				if (_sync_seed_1 != _random.state[0]) info.flags |= DesyncExtraInfo::DEIF_RAND;
-				if (_sync_state_checksum != _state_checksum.state) info.flags |= DesyncExtraInfo::DEIF_STATE;
+	/* A catch-up batch can end before reaching all the received sync frames. */
+	auto &checks = my_client->pending_sync_checks;
+	while (!checks.empty() && checks.front().frame < _frame_counter) {
+		Debug(net, 1, "Missed frame for sync-test: {} / {}", checks.front().frame, _frame_counter);
+		checks.pop_front();
+	}
+	if (!checks.empty() && checks.front().frame == _frame_counter) {
+		const auto [frame, seed, checksum] = checks.front();
+		checks.pop_front();
+		if (seed != _random.state[0] || (checksum != _state_checksum.state && !HasChickenBit(DCBF_MP_NO_STATE_CSUM_CHECK))) {
+			DesyncExtraInfo info;
+			if (seed != _random.state[0]) info.flags |= DesyncExtraInfo::DEIF_RAND;
+			if (checksum != _state_checksum.state) info.flags |= DesyncExtraInfo::DEIF_STATE;
 
-				ShowNetworkError(STR_NETWORK_ERROR_DESYNC);
-				Debug(desync, 1, "sync_err: {} {{{:X}, {:X}}} != {{{:X}, {:X}}}",
-						debug_date_dumper().HexDate(), _sync_seed_1, _sync_state_checksum, _random.state[0], _state_checksum.state);
-				Debug(net, 0, "Sync error detected!");
+			ShowNetworkError(STR_NETWORK_ERROR_DESYNC);
+			Debug(desync, 1, "sync_err: {} {{{:X}, {:X}}} != {{{:X}, {:X}}}",
+					debug_date_dumper().HexDate(), seed, checksum, _random.state[0], _state_checksum.state);
+			Debug(net, 0, "Sync error detected!");
 
-				std::string desync_log;
-				DesyncDeferredSaveInfo deferred_save;
-				info.log_file = &(my_client->desync_log_file);
-				info.defer_savegame_write = &deferred_save;
-				CrashLog::DesyncCrashLog(nullptr, &desync_log, info);
-				my_client->SendDesyncLog(desync_log);
-				my_client->SendDesyncSyncData();
-				my_client->ClientError(NetworkRecvStatus::Desync);
-				CrashLog::WriteDesyncSavegame(desync_log.c_str(), deferred_save.name_buffer.c_str());
-				return false;
-			}
-			_last_sync_date = EconTime::CurDate();
-			_last_sync_date_fract = EconTime::CurDateFract();
-			_last_sync_tick_skip_counter = TickSkipCounter();
-			_last_sync_frame_counter = _sync_frame;
-			_network_sync_records.clear();
-			_network_sync_record_counts.clear();
+			std::string desync_log;
+			DesyncDeferredSaveInfo deferred_save;
+			info.log_file = &(my_client->desync_log_file);
+			info.defer_savegame_write = &deferred_save;
+			CrashLog::DesyncCrashLog(nullptr, &desync_log, info);
+			my_client->SendDesyncLog(desync_log);
+			my_client->SendDesyncSyncData();
+			my_client->ClientError(NetworkRecvStatus::Desync);
+			CrashLog::WriteDesyncSavegame(desync_log.c_str(), deferred_save.name_buffer.c_str());
+			return false;
+		}
+		_last_sync_date = EconTime::CurDate();
+		_last_sync_date_fract = EconTime::CurDateFract();
+		_last_sync_tick_skip_counter = TickSkipCounter();
+		_last_sync_frame_counter = frame;
+		_network_sync_records.clear();
+		_network_sync_record_counts.clear();
 
-			/* If this is the first time we have a sync-frame, we
-			 *   need to let the server know that we are ready and at the same
-			 *   frame as it is.. so we can start playing! */
-			if (_network_first_time) {
-				_network_first_time = false;
-				SendAck();
-			}
-
-			_sync_frame = 0;
-		} else if (_sync_frame < _frame_counter) {
-			Debug(net, 1, "Missed frame for sync-test: {} / {}", _sync_frame, _frame_counter);
-			_sync_frame = 0;
+		/* If this is the first time we have a sync-frame, we
+		 *   need to let the server know that we are ready and at the same
+		 *   frame as it is.. so we can start playing! */
+		if (_network_first_time) {
+			_network_first_time = false;
+			SendAck();
 		}
 	}
 
@@ -1183,9 +1183,8 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerFrame(Packet &p)
 	/* Test if the server supports this option
 	 *  and if we are at the frame the server is */
 	if (p.CanReadFromPacket(4 + 8)) {
-		_sync_frame = _frame_counter_server;
-		_sync_seed_1 = p.Recv_uint32();
-		_sync_state_checksum = p.Recv_uint64();
+		auto result = this->QueueSyncCheck(_frame_counter_server, p);
+		if (result != NetworkRecvStatus::Okay) return result;
 	}
 #endif
 	/* Receive the token. */
@@ -1211,10 +1210,22 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerSync(Packet &p)
 	if (this->status == ServerStatus::Closing) return NetworkRecvStatus::Okay;
 	if (this->status != ServerStatus::Active) return NetworkRecvStatus::MalformedPacket;
 
-	_sync_frame = p.Recv_uint32();
-	_sync_seed_1 = p.Recv_uint32();
-	_sync_state_checksum = p.Recv_uint64();
+	return this->QueueSyncCheck(p.Recv_uint32(), p);
+}
 
+NetworkRecvStatus ClientNetworkGameSocketHandler::QueueSyncCheck(uint32_t frame, Packet &p)
+{
+	const SyncCheck check{frame, p.Recv_uint32(), p.Recv_uint64()};
+	if (frame == 0) return NetworkRecvStatus::Okay;
+
+	if (!this->pending_sync_checks.empty() && frame == this->pending_sync_checks.back().frame) {
+		this->pending_sync_checks.back() = check;
+		return NetworkRecvStatus::Okay;
+	}
+
+	/* Allow one check per frame even at the maximum supported lag (32,000 ticks). */
+	if (this->pending_sync_checks.size() >= 32768) return NetworkRecvStatus::MalformedPacket;
+	this->pending_sync_checks.push_back(check);
 	return NetworkRecvStatus::Okay;
 }
 

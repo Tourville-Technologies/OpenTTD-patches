@@ -744,6 +744,26 @@ static uint32_t GetTileLoopFeedback()
 
 static std::vector<uint> _tile_loop_counts;
 
+/** Prefetch upcoming map tiles, then run their callbacks in the original scan order. */
+template <typename Visit>
+static TileIndex VisitTileLoopSlice(TileIndex tile, uint count, Visit visit)
+{
+	const uint32_t feedback = GetTileLoopFeedback();
+	TileIndex upcoming[16];
+	while (count > 0) {
+		const uint batch = std::min<uint>(count, lengthof(upcoming));
+		for (uint i = 0; i < batch; ++i) {
+			upcoming[i] = tile;
+			PREFETCH_NTA(&_m[tile]);
+			tile = TileIndex((tile.base() >> 1) ^ (-(int32_t)(tile.base() & 1) & feedback));
+		}
+		/* Earlier callbacks may change later tiles. Read their contents only when visited. */
+		for (uint i = 0; i < batch; ++i) visit(upcoming[i]);
+		count -= batch;
+	}
+	return tile;
+}
+
 void SetupTileLoopCounts()
 {
 	_tile_loop_counts.resize(DayLengthFactor());
@@ -775,8 +795,6 @@ void RunTileLoop(bool apply_day_length)
 
 	PerformanceAccumulator framerate(PerformanceElement::GameLoopLandscape);
 
-	const uint32_t feedback = GetTileLoopFeedback();
-
 	TileIndex tile = _cur_tileloop_tile;
 	/* The LFSR cannot have a zeroed state. */
 	dbg_assert(tile != 0);
@@ -789,19 +807,9 @@ void RunTileLoop(bool apply_day_length)
 		count--;
 	}
 
-	while (count--) {
-		/* Get the next tile in sequence using a Galois LFSR. */
-		TileIndex next = TileIndex((tile.base() >> 1) ^ (-(int32_t)(tile.base() & 1) & feedback));
-		if (count > 0) {
-			PREFETCH_NTA(&_m[next]);
-		}
-
+	_cur_tileloop_tile = VisitTileLoopSlice(tile, count, [](TileIndex tile) {
 		_tile_type_procs[GetTileType(tile)]->tile_loop_proc(tile);
-
-		tile = next;
-	}
-
-	_cur_tileloop_tile = tile;
+	});
 	RecordSyncEvent(NSRE_TILE);
 }
 
@@ -812,28 +820,15 @@ void RunAuxiliaryTileLoop()
 
 	PerformanceAccumulator framerate(PerformanceElement::GameLoopLandscape);
 
-	const uint32_t feedback = GetTileLoopFeedback();
 	/* Scan an equal slice of the map every tick, rather than a larger batch every few ticks,
 	 * so that the cost is spread evenly instead of causing periodic slow ticks. */
 	uint count = 1 << (Map::LogX() + Map::LogY() - AUX_TILE_UPDATE_FREQUENCY_LOG);
-	TileIndex tile = _aux_tileloop_tile;
-
-	while (count--) {
-		/* Get the next tile in sequence using a Galois LFSR. */
-		TileIndex next = TileIndex((tile.base() >> 1) ^ (-(int32_t)(tile.base() & 1) & feedback));
-		if (count > 0) {
-			PREFETCH_NTA(&_m[next]);
-		}
-
+	_aux_tileloop_tile = VisitTileLoopSlice(_aux_tileloop_tile, count, [](TileIndex tile) {
 		if (IsFloodingTypeTile(tile) && !IsNonFloodingWaterTile(tile)) {
 			FloodingBehaviour fb = GetFloodingBehaviour(tile);
 			if (fb != FloodingBehaviour::None) TileLoopWaterFlooding(fb, tile);
 		}
-
-		tile = next;
-	}
-
-	_aux_tileloop_tile = tile;
+	});
 	RecordSyncEvent(NSRE_AUX_TILE);
 }
 

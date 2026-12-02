@@ -63,6 +63,10 @@ std::string_view GetNetworkRevisionString()
 		if (_openttd_revision_tagged && network_revision == "more-companies-1.0.9") {
 			network_revision = "more-companies-1.0.8";
 		}
+		/* The 1.0.11 performance changes preserve simulation order and the wire protocol. */
+		if (_openttd_revision_tagged && network_revision == "more-companies-1.0.11") {
+			network_revision = "more-companies-1.0.10";
+		}
 #else
 		/* Build for debugging that sends the first part of the seed every frame, practically syncing every frame. */
 		network_revision = fmt::format("dbg_sync-{}", _openttd_revision);

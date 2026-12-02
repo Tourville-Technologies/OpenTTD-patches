@@ -97,7 +97,6 @@ uint32_t _last_sync_frame;                              ///< Used in the server 
 NetworkAddressList _broadcast_list;                     ///< List of broadcast addresses.
 uint32_t _sync_seed_1;                                  ///< Seed to compare during sync checks.
 uint64_t _sync_state_checksum;                          ///< State checksum to compare during sync checks.
-uint32_t _sync_frame;                                   ///< The frame to perform the sync check.
 EconTime::Date   _last_sync_date;                       ///< The game date of the last successfully received sync frame
 EconTime::DateFract _last_sync_date_fract;              ///< "
 uint8_t  _last_sync_tick_skip_counter;                  ///< "
@@ -949,7 +948,6 @@ static void NetworkInitialize(bool close_admins = true)
 {
 	InitializeNetworkPools(close_admins);
 
-	_sync_frame = 0;
 	_network_first_time = true;
 
 	_network_reconnect = 0;
@@ -1683,12 +1681,13 @@ void NetworkGameLoop()
 	} else {
 		/* Client */
 
-		/* Make sure we are at the frame were the server is (quick-frames) */
 		if (_frame_counter_server > _frame_counter) {
-			/* Run a number of frames; when things go bad, get out. */
-			while (_frame_counter_server > _frame_counter) {
+			/* Return to drawing, input and network I/O between catch-up batches.
+			 * Finish each tick before checking the budget. */
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2 * MILLISECONDS_PER_TICK);
+			do {
 				if (!ClientNetworkGameSocketHandler::GameLoop()) return;
-			}
+			} while (_frame_counter_server > _frame_counter && std::chrono::steady_clock::now() < deadline);
 		} else {
 			/* Else, keep on going till _frame_counter_max */
 			if (_frame_counter_max > _frame_counter) {

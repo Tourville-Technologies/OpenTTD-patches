@@ -2,6 +2,13 @@
 
 * * *
 
+### more-companies 1.0.11
+* Run multiplayer catch-up ticks in shorter batches so clients can draw, process input, and exchange packets while catching up.
+* Queue synchronization checks for their scheduled ticks during catch-up.
+* Prefetch map tiles ahead of the main and auxiliary scans while preserving their visit order and schedule.
+* Skip train viewport work on dedicated servers.
+* Keep multiplayer compatibility with More Companies 1.0.10.
+
 ### more-companies 1.0.10
 * Spread auxiliary flooding scans evenly across game ticks on maps with day length factors above 4 to reduce periodic lag on large maps.
 * Require More Companies 1.0.10 on both the client and server so they use the same flooding simulation.
