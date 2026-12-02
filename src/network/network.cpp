@@ -1682,6 +1682,10 @@ void NetworkGameLoop()
 		/* Client */
 
 		if (_frame_counter_server > _frame_counter) {
+			/* Send queued player input before running a potentially expensive batch. */
+			NetworkSend();
+			if (!_networking) return;
+
 			/* Return to drawing, input and network I/O between catch-up batches.
 			 * Finish each tick before checking the budget. */
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2 * MILLISECONDS_PER_TICK);

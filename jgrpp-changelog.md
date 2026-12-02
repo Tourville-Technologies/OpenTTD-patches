@@ -2,6 +2,11 @@
 
 * * *
 
+### more-companies 1.0.12
+* Verify delayed multiplayer sync checks against the saved checksum for the same simulation tick.
+* Send queued client input before running a catch-up batch and acknowledge confirmed progress more often when the client falls behind.
+* Keep multiplayer compatibility with More Companies 1.0.10 and 1.0.11.
+
 ### more-companies 1.0.11
 * Run multiplayer catch-up ticks in shorter batches so clients can draw, process input, and exchange packets while catching up.
 * Queue synchronization checks for their scheduled ticks during catch-up.
