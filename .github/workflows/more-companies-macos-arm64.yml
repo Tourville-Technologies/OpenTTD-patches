@@ -3,14 +3,14 @@ name: More Companies 1.0.11 macOS Apple Silicon
 on:
   push:
     branches:
-      - build/more-companies-1.0.11-macos
+      - build/more-companies-1.0.11-macos-xcode27
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
         with:
