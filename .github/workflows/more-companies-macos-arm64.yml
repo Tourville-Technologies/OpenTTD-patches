@@ -1,0 +1,49 @@
+name: More Companies 1.0.11 macOS Apple Silicon
+
+on:
+  push:
+    branches:
+      - build/more-companies-1.0.11-macos
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/more-companies-1.0.11
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: OpenTTD/actions/setup-vcpkg@v7
+        id: vcpkg
+      - name: Build and run tests
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPTION_TRIM_PATH_PREFIX=ON
+          cmake --build build --target openttd openttd_test --parallel 3
+          ./build/openttd_test -r compact
+      - name: Package and verify the Apple Silicon app
+        working-directory: build
+        run: |
+          cpack --config CPackConfig.cmake
+          app="$(find _CPack_Packages -type d -name OpenTTD.app -print -quit)"
+          test -n "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/openttd")" = arm64
+          vtool -show-build "$app/Contents/MacOS/openttd"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" bundles/openttd-more-companies-1.0.11-macos-arm64.zip
+          unzip -tq bundles/openttd-more-companies-1.0.11-macos-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: more-companies-1.0.11-macos-arm64
+          path: build/bundles/openttd-more-companies-1.0.11-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 5
