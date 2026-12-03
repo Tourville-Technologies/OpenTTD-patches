@@ -2,6 +2,12 @@
 
 * * *
 
+### more-companies 1.0.13
+* Add a server game speed control, from 10% to 100% of normal speed. Slowing the server gives every client more time to simulate each tick, so clients on large maps fall behind less.
+* Set it with the `server_game_speed [<percent>]` console command, or `discord_game_speed <request-id> [<percent>]` for the Discord bot. The speed is saved as `network.server_game_speed` and announced to players when it changes.
+* Only the server changes. Clients keep their normal timing and a paused server keeps normal speed, so joining is not slowed down.
+* Keep multiplayer compatibility with More Companies 1.0.10, 1.0.11 and 1.0.12.
+
 ### more-companies 1.0.12
 * Verify delayed multiplayer sync checks against the saved checksum for the same simulation tick.
 * Send queued client input before running a catch-up batch and acknowledge confirmed progress more often when the client falls behind.

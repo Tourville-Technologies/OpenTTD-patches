@@ -176,7 +176,14 @@ protected:
 		/* Infinite speed, as quickly as you can. */
 		if (_game_speed == 0) return std::chrono::microseconds(0);
 
-		return std::chrono::microseconds(MILLISECONDS_PER_TICK * 1000 * 100 / _game_speed);
+		auto interval = std::chrono::microseconds(MILLISECONDS_PER_TICK * 1000 * 100 / _game_speed);
+
+		/* A network server may run the game slower than normal, giving every client more time per tick.
+		 * Clients follow the server's pace, so they need no change. */
+		extern bool _network_server;
+		if (_network_server) interval = interval * 100 / std::max<uint>(_settings_client.network.server_game_speed, 1);
+
+		return interval;
 	}
 
 	std::chrono::steady_clock::duration GetDrawInterval()

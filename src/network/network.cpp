@@ -694,6 +694,44 @@ std::string NetworkDiscordPauseStatus()
 		discord_admin_prevents_pause ? "on" : "off", low_population, locks);
 }
 
+/** @return The setting holding how fast a network server runs the game. */
+static const IntSettingDesc *GetServerGameSpeedSetting()
+{
+	const SettingDesc *sd = GetSettingFromName("network.server_game_speed");
+	assert(sd != nullptr);
+	return sd->AsIntSetting();
+}
+
+/** @return The lowest and highest speed, in percent of normal speed, a network server may run the game at. */
+std::pair<int32_t, uint32_t> NetworkServerGameSpeedRange()
+{
+	return GetServerGameSpeedSetting()->GetRange();
+}
+
+/**
+ * Change how fast the network server runs the game. The new speed is also saved to the configuration file.
+ * @param percent The new speed, in percent of normal speed.
+ * @return Whether the speed was within the allowed range.
+ */
+bool NetworkServerSetGameSpeed(int32_t percent)
+{
+	const IntSettingDesc *sd = GetServerGameSpeedSetting();
+	const auto [min, max] = sd->GetRange();
+	if (percent < min || percent > static_cast<int32_t>(max)) return false;
+
+	SetSettingValue(sd, percent);
+	return true;
+}
+
+/** Tell everyone in the game that the server's game speed changed. */
+void NetworkServerGameSpeedChanged()
+{
+	if (!_network_server) return;
+
+	NetworkServerSendChat(NetworkAction::ServerMessage, NetworkChatDestinationType::Broadcast, 0,
+			fmt::format("Game speed is now {}% of normal.", _settings_client.network.server_game_speed), ClientID::Server);
+}
+
 static void NetworkDiscordCheckPause()
 {
 	if (!_network_dedicated) return;

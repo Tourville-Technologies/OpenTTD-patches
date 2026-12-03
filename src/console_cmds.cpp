@@ -1025,6 +1025,49 @@ static bool ConDiscordClearPassword(std::span<std::string_view> argv)
 	return true;
 }
 
+/** Show or change the server's game speed for Discord. Replies with "game_speed <percent>" or "invalid_speed". */
+static bool ConDiscordGameSpeed(std::span<std::string_view> argv)
+{
+	if (argv.size() != 2 && argv.size() != 3) return false;
+
+	if (argv.size() == 3) {
+		const auto percent = ParseInteger<int32_t>(argv[2]);
+		if (!percent.has_value() || !NetworkServerSetGameSpeed(*percent)) {
+			IConsolePrint(CC_DEFAULT, "OTTD_DISCORD {} invalid_speed", argv[1]);
+			return true;
+		}
+	}
+
+	IConsolePrint(CC_DEFAULT, "OTTD_DISCORD {} game_speed {}", argv[1], _settings_client.network.server_game_speed);
+	return true;
+}
+
+/** Show or change how fast the network server runs the game. @copydoc IConsoleCmdProc */
+static bool ConServerGameSpeed(std::span<std::string_view> argv)
+{
+	const auto [min, max] = NetworkServerGameSpeedRange();
+
+	if (argv.empty()) {
+		IConsolePrint(CC_HELP, "Show or change how fast the server runs the game, in percent of normal speed. Usage: 'server_game_speed [<percent>]'.");
+		IConsolePrint(CC_HELP, "A lower speed gives every client more time to simulate each tick. Allowed range: {} to {}.", min, max);
+		return true;
+	}
+
+	if (argv.size() > 2) return false;
+
+	if (argv.size() == 2) {
+		const auto percent = ParseInteger<int32_t>(argv[1]);
+		if (!percent.has_value() || !NetworkServerSetGameSpeed(*percent)) {
+			IConsolePrint(CC_ERROR, "Game speed must be a whole number from {} to {}.", min, max);
+			return true;
+		}
+	}
+
+	const uint speed = _settings_client.network.server_game_speed;
+	IConsolePrint(CC_DEFAULT, "Server game speed: {}% of normal ({} ms per tick).", speed, MILLISECONDS_PER_TICK * 100 / speed);
+	return true;
+}
+
 /** Manually pause the game. @copydoc IConsoleCmdProc */
 static bool ConPauseGame(std::span<std::string_view> argv)
 {
@@ -4681,6 +4724,8 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("discord_soft_pause",      ConDiscordSoftPause, ConHookServerOnly);
 	IConsole::CmdRegister("discord_pause_status",    ConDiscordPauseStatus, ConHookServerOnly);
 	IConsole::CmdRegister("discord_clear_password",  ConDiscordClearPassword, ConHookServerOnly);
+	IConsole::CmdRegister("discord_game_speed",      ConDiscordGameSpeed, ConHookServerOnly);
+	IConsole::CmdRegister("server_game_speed",       ConServerGameSpeed,  ConHookServerOnly);
 	IConsole::CmdRegister("status",                  ConStatus,           ConHookServerOnly);
 	IConsole::CmdRegister("server_info",             ConServerInfo,       ConHookServerOnly);
 	IConsole::AliasRegister("info",                  "server_info");

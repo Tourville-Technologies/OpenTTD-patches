@@ -63,8 +63,10 @@ std::string_view GetNetworkRevisionString()
 		if (_openttd_revision_tagged && network_revision == "more-companies-1.0.9") {
 			network_revision = "more-companies-1.0.8";
 		}
-		/* The 1.0.11 and 1.0.12 changes preserve simulation order and the wire protocol. */
-		if (_openttd_revision_tagged && (network_revision == "more-companies-1.0.11" || network_revision == "more-companies-1.0.12")) {
+		/* The 1.0.11 and 1.0.12 changes preserve simulation order and the wire protocol.
+		 * 1.0.13 only adds a server-side game speed control, so clients need no update. */
+		if (_openttd_revision_tagged && (network_revision == "more-companies-1.0.11" || network_revision == "more-companies-1.0.12" ||
+				network_revision == "more-companies-1.0.13")) {
 			network_revision = "more-companies-1.0.10";
 		}
 #else
