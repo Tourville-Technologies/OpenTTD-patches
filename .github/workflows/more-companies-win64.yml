@@ -1,0 +1,49 @@
+name: More Companies 1.0.13 Windows x64
+
+on:
+  push:
+    branches:
+      - build/more-companies-1.0.13-windows
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 849daf609ade298f804281080aae4b0a4864d7d0
+          fetch-depth: 0
+          persist-credentials: false
+      # 1.0.13 is a server-only release without a published tag. Tag this checkout only, so the
+      # build is named 1.0.13 and reports the 1.0.10 network version that players already have.
+      - name: Tag the build checkout as 1.0.13
+        shell: bash
+        run: |
+          git tag more-companies-1.0.13
+          test "$(git describe --tags)" = more-companies-1.0.13
+      - uses: OpenTTD/actions/setup-vcpkg@v7
+        id: vcpkg
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build and run unit tests
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPTION_USE_NSIS=OFF
+          cmake --build build --target openttd openttd_test --parallel 4
+          ./build/openttd_test.exe
+          cpack --config build/CPackConfig.cmake -G ZIP
+          test -s bundles/openttd-more-companies-1.0.13-windows-win64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: more-companies-1.0.13-windows-win64
+          path: bundles/openttd-more-companies-1.0.13-windows-win64.zip
+          if-no-files-found: error
+          retention-days: 5
