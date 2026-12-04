@@ -530,6 +530,9 @@ static void HandleAutoSignalPlacement()
 		if (_ctrl_pressed && _settings_client.gui.drag_signals_stop_restricted_signal) remove_flags |= RemoveSignalFlags::NoRemoveRestricted;
 		Command<Commands::RemoveSignalLong>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CommandCallback::PlaySound_CONSTRUCTION_RAIL,
 				start_tile, end_tile, track, drag_flags, remove_flags);
+	} else if (w != nullptr && _convert_signal_button) {
+		Command<Commands::BuildSignalLong>::Post(STR_ERROR_SIGNAL_CAN_T_CONVERT_SIGNALS_HERE, CommandCallback::PlaySound_CONSTRUCTION_RAIL,
+				start_tile, end_tile, track, sigtype, sigvar, signal_style, false, SignalDragFlags::Convert, _settings_client.gui.drag_signals_density);
 	} else {
 		Command<Commands::BuildSignalLong>::Post(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CommandCallback::PlaySound_CONSTRUCTION_RAIL,
 				start_tile, end_tile, track, sigtype, sigvar, signal_style, false, drag_flags, _settings_client.gui.drag_signals_density);
@@ -950,9 +953,6 @@ struct BuildRailToolbarWindow : Window {
 
 	void OnPlaceDrag(ViewportPlaceMethod select_method, [[maybe_unused]] ViewportDragDropSelectionProcess select_proc, [[maybe_unused]] Point pt) override
 	{
-		/* no dragging if you have pressed the convert button */
-		if (FindWindowById(WindowClass::BuildSignal, 0) != nullptr && _convert_signal_button && this->IsWidgetLowered(WID_RAT_BUILD_SIGNALS)) return;
-
 		VpSelectTilesWithMethod(pt.x, pt.y, select_method);
 	}
 
@@ -2021,6 +2021,7 @@ public:
 				if (_convert_signal_button) {
 					_trace_restrict_button = false;
 					_program_signal_button = false;
+					ClearRemoveState();
 				}
 				SndClickBeep();
 				break;

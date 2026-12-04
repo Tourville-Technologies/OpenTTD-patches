@@ -52,6 +52,7 @@
 #include "table/railtypes.h"
 #include "table/track_land.h"
 
+#include <set>
 #include <vector>
 
 #include "safeguards.h"
@@ -1597,6 +1598,7 @@ CommandCost CmdBuildSingleSignal(DoCommandFlags flags, TileIndex tile, Track tra
 		signal_spacing = Clamp<uint8_t>(signal_spacing, 1, 16);
 
 		const TileIndex tile_exit = GetOtherTunnelBridgeEnd(tile);
+		const bool convert_both_ends = convert_signal && !ctrl_pressed && signals_copy == 0 && HasFlag(build_flags, BuildSignalFlags::ConvertBothTunnelBridgeEnds);
 
 		auto get_entrance_signal_count = [&]() -> uint {
 			uint spacing;
@@ -1681,13 +1683,31 @@ CommandCost CmdBuildSingleSignal(DoCommandFlags flags, TileIndex tile, Track tra
 					change_both_ends = true;
 				}
 			}
-			if (is_bidi || will_be_bidi) change_both_ends = true;
+			if (is_bidi || will_be_bidi || convert_both_ends) change_both_ends = true;
 
 			auto check_tile = [&](TileIndex t) -> CommandCost {
 				const bool is_semaphore = IsTunnelBridgeSemaphore(t);
 				bool will_be_semaphore = is_semaphore;
 				bool will_be_pbs = IsTunnelBridgePBS(t);
 				const uint8_t is_style = GetTunnelBridgeSignalStyle(t);
+				if (convert_both_ends) {
+					const bool is_entrance = IsTunnelBridgeSignalSimulationEntrance(t);
+					const bool is_exit = IsTunnelBridgeSignalSimulationExit(t);
+					const bool will_be_entrance = will_be_bidi || (is_bidi ? t == tile : is_entrance);
+					const bool will_be_exit = will_be_bidi || (is_bidi ? t == tile_exit : is_exit);
+					const SignalType target_type = will_be_bidi ? SignalType::Path : (is_pbs ? SignalType::PathOneWay : SignalType::Block);
+					if ((will_be_entrance && HasBit(_signal_style_masks.no_tunnel_bridge_entrance, signal_style)) ||
+							(will_be_exit && HasBit(_signal_style_masks.no_tunnel_bridge_exit, signal_style)) ||
+							!is_style_usable(sigvar, signal_style, SignalTypeMask{target_type})) return CommandCost(STR_ERROR_UNSUITABLE_SIGNAL_TYPE);
+
+					const uint old_count = (is_entrance ? get_entrance_signal_count() : 0) + is_exit;
+					const uint new_count = (will_be_entrance ? get_entrance_signal_count() : 0) + will_be_exit;
+					const bool replace = is_semaphore != (sigvar == SignalVariant::Semaphore) || is_style != signal_style;
+					const uint unchanged_count = replace ? 0 : std::min(old_count, new_count);
+					return CommandCost(ExpensesType::Construction,
+							_price[Price::ClearSignals] * (old_count - unchanged_count) + _price[Price::BuildSignals] * (new_count - unchanged_count));
+				}
+
 				uint8_t will_be_style = is_style;
 				if (p2_active) {
 					will_be_style = signal_style;
@@ -1806,7 +1826,12 @@ CommandCost CmdBuildSingleSignal(DoCommandFlags flags, TileIndex tile, Track tra
 			}
 			if (!p2_active && IsTunnelBridgeWithSignalSimulation(tile)) { // Toggle signal if already signals present.
 				if (convert_signal) {
-					if (change_variant) {
+					if (convert_both_ends) {
+						SetTunnelBridgeSemaphore(tile, sigvar == SignalVariant::Semaphore);
+						SetTunnelBridgeSemaphore(tile_exit, sigvar == SignalVariant::Semaphore);
+						SetTunnelBridgeSignalStyle(tile, signal_style);
+						SetTunnelBridgeSignalStyle(tile_exit, signal_style);
+					} else if (change_variant) {
 						SetTunnelBridgeSemaphore(tile, change_variant_to_semaphore);
 						if (change_both_ends) SetTunnelBridgeSemaphore(tile_exit, change_variant_to_semaphore);
 					}
@@ -2364,6 +2389,75 @@ static CommandCost CmdSignalTrackHelper(DoCommandFlags flags, TileIndex tile, Ti
 }
 
 /**
+ * Convert existing signals on the selected track, keeping their facing direction.
+ */
+static CommandCost CmdConvertSignalTrack(DoCommandFlags flags, TileIndex tile, TileIndex end_tile, Track start_track, SignalType sigtype, SignalVariant sigvar, uint8_t signal_style)
+{
+	if (end_tile >= Map::Size() || !ValParamTrackOrientation(start_track)) return CMD_ERROR;
+
+	Trackdir trackdir = TrackToTrackdir(start_track);
+	CommandCost valid_drag = ValidateAutoDrag(&trackdir, tile, end_tile);
+	if (valid_drag.Failed()) return valid_drag;
+
+	CommandCost cost(ExpensesType::Construction);
+	CommandCost error(STR_ERROR_THERE_ARE_NO_SIGNALS);
+	bool converted = false;
+	std::set<TileIndex> processed_bridge_ends;
+
+	auto advance_tile = [&]() {
+		if (tile == end_tile) return false;
+		tile += ToTileIndexDiff(_trackdelta[trackdir]);
+		if (!IsDiagonalTrackdir(trackdir)) trackdir = GetOtherTrackdir(trackdir);
+		return true;
+	};
+
+	do {
+		TileIndex signal_tile = tile;
+		Track track = TrackdirToTrack(trackdir);
+		BuildSignalFlags build_flags = BuildSignalFlags::Convert;
+		uint8_t facing = 0;
+		if (IsPlainRailTile(tile) && HasSignalOnTrack(tile, track)) {
+			/* A path signal can only have one head. Use the drag direction when both heads exist. */
+			if (sigtype < SignalType::End && IsPbsSignal(sigtype) && (GetPresentSignals(tile) & SignalOnTrack(track)) == SignalOnTrack(track)) {
+				facing = sigtype == SignalType::NoEntry ? SignalAgainstTrackdir(trackdir) : SignalAlongTrackdir(trackdir);
+			}
+		} else if (IsTunnelBridgeWithSignalSimulation(tile) && GetTunnelBridgeTransportType(tile) == TransportType::Rail &&
+				HasTrack(GetAcrossTunnelBridgeTrackBits(tile), track)) {
+			if (processed_bridge_ends.erase(tile) != 0) continue;
+			if (sigtype != SignalType::Block && sigtype != SignalType::Path && sigtype != SignalType::PathOneWay) {
+				error = CommandCost(STR_ERROR_UNSUITABLE_SIGNAL_TYPE);
+				continue;
+			}
+
+			build_flags |= BuildSignalFlags::ConvertBothTunnelBridgeEnds;
+			TileIndex other_end = GetOtherTunnelBridgeEnd(tile);
+			processed_bridge_ends.insert(other_end);
+			if (IsTunnelBridgeSignalSimulationBidirectional(tile)) {
+				if (sigtype == SignalType::Path) {
+					build_flags |= BuildSignalFlags::PermitBidiTunnelBridge;
+				} else if (GetTunnelBridgeDirection(tile) != TrackdirToExitdir(trackdir)) {
+					signal_tile = other_end;
+					track = FindFirstTrack(GetAcrossTunnelBridgeTrackBits(signal_tile));
+				}
+			}
+		} else {
+			continue;
+		}
+
+		CommandCost ret = Command<Commands::BuildSignal>::Do(flags, signal_tile, track, sigtype, sigvar, signal_style,
+				1, build_flags, SCG_CURRENT_GROUP, 0, facing);
+		if (ret.Succeeded()) {
+			cost.AddCost(ret.GetCost());
+			converted = true;
+		} else {
+			error = ret;
+		}
+	} while (advance_tile());
+
+	return converted ? cost : error;
+}
+
+/**
  * Build signals on a stretch of track.
  * Stub for the unified signal builder/remover
  * @param flags operation to perform
@@ -2381,6 +2475,10 @@ static CommandCost CmdSignalTrackHelper(DoCommandFlags flags, TileIndex tile, Ti
  */
 CommandCost CmdBuildSignalTrack(DoCommandFlags flags, TileIndex tile, TileIndex end_tile, Track track, SignalType sigtype, SignalVariant sigvar, uint8_t signal_style, bool mode, SignalDragFlags drag_flags, uint8_t signal_density)
 {
+	if (HasFlag(drag_flags, SignalDragFlags::Convert)) {
+		return CmdConvertSignalTrack(flags, tile, end_tile, track, sigtype, sigvar, signal_style);
+	}
+
 	SignalTrackHelperBuildParams params{ {}, sigtype, sigvar, signal_style, mode };
 	return CmdSignalTrackHelper(flags, tile, end_tile, track, false, drag_flags, signal_density, params);
 }

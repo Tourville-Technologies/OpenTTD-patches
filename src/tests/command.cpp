@@ -10,22 +10,120 @@
 #include "../stdafx.h"
 
 #include "../3rdparty/catch2/catch.hpp"
+#include "../core/backup_type.hpp"
 #include "../core/serialisation.hpp"
 #include "../core/format.hpp"
 #include "../strings_func.h"
 
+#include "../command_func.h"
+#include "../company_base.h"
 #include "../company_cmd.h"
+#include "../company_func.h"
 #include "../landscape_cmd.h"
 #include "../misc_cmd.h"
+#include "../newgrf_newsignals.h"
 #include "../news_cmd.h"
 #include "../plans_cmd.h"
+#include "../rail_cmd.h"
+#include "../rail_map.h"
+#include "../scope.h"
 #include "../settings_cmd.h"
+#include "../settings_type.h"
 #include "../signs_cmd.h"
 #include "../tracerestrict_cmd.h"
+#include "../tunnel_base.h"
+#include "../tunnelbridge_map.h"
 #include "../vehicle_cmd.h"
 
 #include "../3rdparty/fmt/ranges.h"
 #include "../3rdparty/fmt/std.h"
+
+TEST_CASE("Dragging signal conversion preserves existing directions", "[command][signals]")
+{
+	AllocateMap(64, 64);
+	Company *company = Company::CreateAtIndex(CompanyID(0));
+	Backup<CompanyID> current_company(_current_company, company->index, FILE_LINE);
+	Backup signal_styles(_enabled_new_signal_styles_mask, 1, FILE_LINE);
+	Backup braking(_settings_game.vehicle.train_braking_model, TBM_ORIGINAL, FILE_LINE);
+	UpdateRealisticBrakingTypeCache();
+	auto cleanup = scope_guard([&] {
+		UpdateSignalsInBuffer();
+		_tunnel_pool.CleanPool();
+		braking.Restore();
+		UpdateRealisticBrakingTypeCache();
+		signal_styles.Restore();
+		current_company.Restore();
+		_company_pool.CleanPool();
+		DeallocateMap();
+	});
+
+	const TileIndex first = TileXY(10, 10);
+	const TileIndex second = TileXY(11, 10);
+	const TileIndex gap = TileXY(12, 10);
+	const TileIndex two_sided = TileXY(13, 10);
+	const TileIndex outside = TileXY(14, 10);
+	const uint8_t forward = SignalAlongTrackdir(TRACKDIR_X_SW);
+	const uint8_t backward = SignalAlongTrackdir(TRACKDIR_X_NE);
+
+	for (TileIndex tile : {first, second, gap, two_sided, outside}) {
+		MakeRailNormal(tile, company->index, TRACK_BIT_X, RailType{0});
+	}
+	auto put_signal = [&](TileIndex tile, SignalType type, uint8_t facing) {
+		SetHasSignals(tile, true);
+		SetPresentSignals(tile, facing);
+		SetSignalType(tile, TRACK_X, type);
+		company->infrastructure.signal += CountBits(facing);
+	};
+	put_signal(first, SignalType::Block, forward);
+	put_signal(second, SignalType::Path, backward);
+	put_signal(two_sided, SignalType::Block, SignalOnTrack(TRACK_X));
+	put_signal(outside, SignalType::PathOneWay, forward);
+
+	auto convert = [&](DoCommandFlags flags, TileIndex start, TileIndex end, SignalType type) {
+		return Command<Commands::BuildSignalLong>::Do(flags, start, end, TRACK_X, type, SignalVariant::Electric,
+				0, false, SignalDragFlags::Convert, 16);
+	};
+	REQUIRE(convert({}, two_sided, first, SignalType::PathOneWay).Succeeded());
+	CHECK(GetSignalType(first, TRACK_X) == SignalType::Block);
+	REQUIRE(convert(DoCommandFlag::Execute, two_sided, first, SignalType::PathOneWay).Succeeded());
+
+	CHECK(GetSignalType(first, TRACK_X) == SignalType::PathOneWay);
+	CHECK(GetPresentSignals(first) == forward);
+	CHECK(GetSignalType(second, TRACK_X) == SignalType::PathOneWay);
+	CHECK(GetPresentSignals(second) == backward);
+	CHECK_FALSE(HasSignalOnTrack(gap, TRACK_X));
+	CHECK(GetSignalType(two_sided, TRACK_X) == SignalType::PathOneWay);
+	CHECK(GetPresentSignals(two_sided) == backward);
+	CHECK(GetSignalType(outside, TRACK_X) == SignalType::PathOneWay);
+	CHECK(company->infrastructure.signal == 4);
+
+	for (SignalType type : {SignalType::Block, SignalType::Path}) {
+		REQUIRE(convert(DoCommandFlag::Execute, first, two_sided, type).Succeeded());
+		CHECK(GetSignalType(first, TRACK_X) == type);
+		CHECK(GetSignalType(second, TRACK_X) == type);
+		CHECK(GetSignalType(two_sided, TRACK_X) == type);
+		CHECK(GetPresentSignals(first) == forward);
+		CHECK(GetPresentSignals(second) == backward);
+		CHECK(GetPresentSignals(two_sided) == backward);
+	}
+	CHECK(GetSignalType(outside, TRACK_X) == SignalType::PathOneWay);
+	CHECK(GetPresentSignals(outside) == forward);
+
+	const TileIndex north_portal = TileXY(20, 20);
+	const TileIndex south_portal = TileXY(25, 20);
+	const Tunnel *tunnel = Tunnel::Create(north_portal, south_portal, 0, false);
+	MakeRailTunnel(north_portal, company->index, tunnel->index, DiagDirection::SW, RailType{0});
+	MakeRailTunnel(south_portal, company->index, tunnel->index, DiagDirection::NE, RailType{0});
+	REQUIRE(Command<Commands::BuildSignal>::Do(DoCommandFlag::Execute, south_portal, TRACK_X, SignalType::Block, SignalVariant::Electric,
+			0, 2, BuildSignalFlags::None, SCG_CURRENT_GROUP, 0, 0).Succeeded());
+	const uint signal_count = company->infrastructure.signal;
+	REQUIRE(convert(DoCommandFlag::Execute, north_portal, south_portal, SignalType::PathOneWay).Succeeded());
+	CHECK(IsTunnelBridgeSignalSimulationEntrance(south_portal));
+	CHECK(IsTunnelBridgeSignalSimulationExit(north_portal));
+	CHECK(IsTunnelBridgePBS(north_portal));
+	CHECK(IsTunnelBridgePBS(south_portal));
+	CHECK(company->infrastructure.signal == signal_count);
+}
 
 template <Commands Cmd, typename F, typename E = std::monostate>
 bool TestGeneralCommandPayload(const CmdPayload<Cmd> &src_payload, F payload_checker, E payload_equality = {})

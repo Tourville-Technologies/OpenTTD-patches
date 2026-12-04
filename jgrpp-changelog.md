@@ -2,6 +2,11 @@
 
 * * *
 
+### more-companies 1.0.14
+* Drag with Signal Convert enabled to convert existing signals along the selected track to the selected signal type and variant.
+* Keep the facing direction of each single-facing signal. When a two-sided signal becomes one-sided, keep the side that matches the drag direction.
+* Require More Companies 1.0.14 on both the client and server for multiplayer signal conversion.
+
 ### more-companies 1.0.13
 * Add a server game speed control, from 10% to 100% of normal speed. Slowing the server gives every client more time to simulate each tick, so clients on large maps fall behind less.
 * Set it with the `server_game_speed [<percent>]` console command, or `discord_game_speed <request-id> [<percent>]` for the Discord bot. The speed is saved as `network.server_game_speed` and announced to players when it changes.

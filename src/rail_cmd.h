@@ -30,6 +30,7 @@ enum class BuildSignalFlags : uint8_t {
 	CtrlPressed            = (1U << 1), ///< Override signal/semaphore, or pre/exit/combo signal or toggle variant (CTRL-toggle)
 	SkipExisting           = (1U << 2), ///< Don't modify an existing signal but don't fail either. Otherwise always set new signal type.
 	PermitBidiTunnelBridge = (1U << 3), ///< Permit creation of/conversion to bidirectionally signalled bridges/tunnels.
+	ConvertBothTunnelBridgeEnds = (1U << 4), ///< Convert the existing signal simulation as a unit.
 };
 DECLARE_ENUM_AS_BIT_SET(BuildSignalFlags)
 
@@ -44,6 +45,7 @@ enum class SignalDragFlags : uint8_t {
 	Autofill              = (1U << 0), ///< Fill beyond selected stretch.
 	SkipOverStations      = (1U << 1), ///< Skip over rail stations/waypoints, otherwise stop at rail stations/waypoints.
 	MinimiseGaps          = (1U << 2), ///< True = minimise gaps between signals. False = keep fixed distance.
+	Convert               = (1U << 3), ///< Convert existing signals within the drag.
 };
 DECLARE_ENUM_AS_BIT_SET(SignalDragFlags)
 
